@@ -1,98 +1,69 @@
 <editors>
-    <editor id="status">
+    <editor id="STATUS">
         <range uom="25" subset="0,1" />
     </editor>
 
-    <editor id="bool">
+    <editor id="BOOL">
         <range uom="2" subset="0,1" />
     </editor>
 
-      <editor id="connect">
-        <range uom="25" subset="0-1,99"  nls="connect"/>
-    </editor>  
-
-    <editor id="temperature">
-        <range uom="4" min="-50" max="65" prec="1" />
-        <range uom="17" min="-50" max="150" prec="1" />
-        <range uom="25" subset="0,99" nls="error" />
+    <editor id="CONNECT">
+        <range uom="25" subset="0-1,99" nls="CONNECT" />
     </editor>
 
-    <editor id="set_temp">
-        <range uom="4" min="5" max="35" step="0.5" prec="1" />
-        <range uom="17" min="41" max="95" step="0.5" prec="1" />   
+    <editor id="ONOFF">
+        <range uom="25" subset="0-1,99" nls="ONOFF" />
     </editor>
 
-
-    <editor id="t_timestamp">
-        <range uom="44" min="0" max="525600" prec="1" />
-        <range uom="25" subset="99" nls="error" />
+    <editor id="SETONOFF">
+        <range uom="25" subset="0-1" nls="ONOFF" />
     </editor>
 
-    <editor id="t_ctrl_mode">
-        <range uom="25" subset="0-3,99" nls="ctrl_mode" />
+    <editor id="WATTS">
+        <range uom="73" min="0" max="20000" prec="0" />
     </editor>
 
-    <editor id="setCLIMD">
-        <range uom="25" subset="0-2" nls="ctrl_mode" />
+    <editor id="ENERGYKWH">
+        <range uom="33" min="0" max="10000" prec="2" />
     </editor>
 
-    <editor id="energy_req">
-        <range uom="0" min="0" max="10000"/>
-        <range uom="25" subset="0,99" nls="error" />
-    </editor>    
-
-    <editor id="th_mode">
-        <!--<range uom="25" subset="0-2" nls="th_mode" />-->
-        <range uom="25" subset="0-1" nls="th_mode" />
-    </editor>
-
-    <editor id="t_min">
-         <range uom="44" min="0" max="120" prec="0" />
-    </editor>
-
-    <editor id="battery">
-        <range uom="25" subset="0-6,99" nls="battery" />
-    </editor>
-
-
-    <editor id="bat_value">
-        <range uom="72"  min="0" max="7" prec="2" />
-        <range uom="25" subset="0,99" nls="error" />
-    </editor>
-
-    <editor id="wifi">
-        <range uom="131"  min="-100" max="174"/>
-        <range uom="25" subset="0,99" nls="error" />
-    </editor>
-
-    <editor id="rf_strength">
-        <range uom="131"  min="-100" max="174"/>
-        <range uom="25" subset="0,99" nls="error" />
-    </editor>
-
-    <editor id="on_off">
-        <range uom="25" subset="0-1,99" nls="on_off" />
-    </editor>
-
-    <editor id="set_on_off">
-        <range uom="25" subset="0-1" nls="on_off" />
-    </editor>
-
-    <editor id="home_scenario">
-        <range uom="25" subset="0-7" nls="home_scenario" />
-    </editor>
-
-
-    <editor id="brightness">
-        <range uom="51" min="0" max="100" prec="0" />
-        <range uom="25" subset="0,99" nls="error" />
-    </editor>
-    <editor id="set_brightness">
+    <editor id="BRIGHTNESS">
         <range uom="51" min="0" max="100" prec="0" />
     </editor>
-    
-    <editor id="power">
-        <range uom="33" min="0" max="100" prec="2" />
-        <range uom="25" subset="0,99" nls="error" />
+
+    <editor id="SETBRIGHTNESS">
+        <range uom="51" min="0" max="100" prec="0" />
+    </editor>
+
+    <editor id="BATTERY">
+        <range uom="25" subset="0-5,99" nls="BATTERY" />
+    </editor>
+
+    <editor id="BATVALUE">
+        <range uom="72" min="0" max="7" prec="2" />
+    </editor>
+
+    <editor id="WIFI">
+        <range uom="131" min="-174" max="174" prec="0" />
+    </editor>
+
+    <editor id="HOMESCENARIO">
+        <range uom="25" subset="0-7" nls="HOMESCENARIO" />
+    </editor>
+
+    <editor id="TTIMESTAMP">
+        <range uom="151" min="0" max="2147483647" prec="0" />
+    </editor>
+
+    <editor id="UNIXTIME">
+        <range uom="151" min="0" max="2147483647" prec="0" />
+    </editor>
+
+    <editor id="STREAMSYNC">
+        <range uom="25" subset="0,1,98,99" nls="STREAMSYNC" />
+    </editor>
+
+    <editor id="TESTCON">
+        <range uom="25" subset="0,1,2,3,4,98,99" nls="TESTCON" />
     </editor>
 </editors>

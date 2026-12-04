@@ -1,53 +1,77 @@
+# Netatmo Home + Control Node Server (`udi-NetatmoHomeCtrl`)
 
-# Netatmo Energy NodeServer
+Polyglot v3x (PG3x) node server for Legrand / BTicino / Netatmo **Home + Control** devices (Smart Gateways, Connected Outlets, Light Switches/Dimmers, and Wireless Remotes/Scenario Switches) with real-time **Netatmo Webhook** updates and **PG3 Shared OAuth2** authentication.
 
-Netatmo Energy (valves) NodeServer for PG3, PG3x
-MIT license.
+## Features
+- **Controller Node (`CONTROLLER`)**:
+  - Reports NodeServer connection state (`ST`), Last Update timestamp (`GV28`, `uom=151`), Webhook Connection Status (`GV29`), and Webhook Test status (`GV30`).
+  - Supports **Force Update** (`UPDATE`) and **Test Connection** (`TESTCON`) commands, and sends a `DON`/`DOF` heartbeat on each `shortPoll`.
+  - Dynamically loads the JSON profile (including home-specific scenario options) after PG3x completes initialization (`CONFIGDONE`).
+- **Room Node (`CTRLROOM`)**:
+  - Created for each room in enabled Netatmo homes that contains Home + Control devices.
+  - Reports Room State (`ST`) and Last Update Time (`GV3`, Unix timestamp `uom=151`).
+- **Gateway Subnode (`GATEWAY`)**:
+  - Supports `NLG`, `NLGS`, and `NLE` gateways.
+  - Reports Gateway State (`ST`), Wi-Fi Strength (`GV10` in dBm), and Last Update Time (`GV3`, `uom=151`).
+  - Supports **Execute Scenario** (`SCENARIO`) for Home, Away, Wake Up, Sleep, and custom scenes.
+- **Outlet Subnode (`POWER`)**:
+  - Supports `NLP`, `NLPS`, `NLPM`, `NLPBS`, and `NLC` connected outlets and power modules.
+  - Reports Outlet State (`ST`), Power State (`GV0`), Instant Power (`GV1` in Watts, `uom=73`), 30-minute Energy (`GV2` in kWh, `uom=33`), and Last Update Time (`GV3`, `uom=151`).
+  - Supports **Set State** (`OUTLETCTRL`), **Turn On** (`DON`), **Turn Off** (`DOF`), and **Force Update** (`UPDATE`).
+- **Light Switch / Dimmer Subnode (`LIGHT`)**:
+  - Supports `NLF`, `NLFN`, `NLFE`, `NLM`, and `NLL` switches and dimmers.
+  - Reports Light State (`ST`), Switch State (`GV0`), Brightness (`GV1` in %, `uom=51`), and Last Update Time (`GV3`, `uom=151`).
+  - Supports **Set State** (`LIGHTCTRL`), **Set Brightness** (`BRIGHTCTRL`), **Turn On** (`DON`), **Turn Off** (`DOF`), and **Force Update** (`UPDATE`).
+- **Wireless Remote / Scenario Switch Subnode (`REMOTE`)**:
+  - Supports `NLT`, `NLIS`, and `NLIV` wireless remotes and switches.
+  - Reports Remote State (`ST`), Battery Level (`GV0`), Battery Voltage (`GV2` in Volts, `uom=72`), and Last Update Time (`GV3`, `uom=151`).
+  - Emits real-time **`DON`** events to IoX/ISY when physical button presses are received via Netatmo Webhooks.
 
-This node server integrates the Netatmo Smart Vales as part of the energy system. You will need account access to your Netatmo via the Netatmo Developer API https://dev.netatmo.com.  Log in and select My Apps and then Create,  Fill in info and press save - This exposes a client ID and client secret. Note, if you have other NEtatmo systems and node servers, you need to create a new App with separate Client ID and Client Secret keys.
-Start the node server under PG3 - go to configuration and enter client ID and client Secret.  Then restart.   First time you do this you should see a text box asking to authendicate.  Press the authendicate button - you should be taken to a new webpage where you login using you Netatmo id and password (used to generate the clientID etc).  Then press accept and you will be returned to the PG3 interface. 
-After running a little the differnt main netatmo homes (with energy system) under the account should be listed in configuration.  By default all are active.  If you do not want one system included set the value to 0.
-You can send the preferred temp unit, but NEtatmo operates in C.  It will be displayed in the node as the selected unit, but valves will show Celcius
-Restart and you should be up and running
+## System Requirements
+- **PG3x** 3.3.0 or greater (PG3 is not supported because OAuth2 and Webhooks require PG3x)
+- **`udi_interface`** 3.3.10 or greater
+- Active Universal Devices Portal (`https://my.isy.io`) license with **PG3 Remote Connection** enabled (for real-time webhook push events and wireless remote button presses)
 
-If people have the boiler control, I can add this, but I would need access to the system to test it.
+---
 
-Good luck
+## Quick Start Guide for New Users
 
-## Installation
+### 1. Enable External Webhook Access (PG3 Remote Connection)
+Netatmo delivers real-time switch, outlet, and wireless remote button-press events to your eISY/Polisy through the ISY Portal webhook endpoint:
+1. Log in to [https://my.isy.io](https://my.isy.io).
+2. Navigate to **Select Tool | PG3 | Remote connection**.
+3. Ensure the remote connection is enabled and reads **"Current status: Connected"** (it may take up to a minute after enabling to take effect).
 
-1. Backup Your ISY in case of problems!
-2. Go to the Polyglot Store in the UI and install.
-3. Add NodeServer in PG3x - NOTE PG3 is not supported as OAuth library does not work on PG3 
-   Got ton configuration and enter clientId and client secret (see above)
-   Restart
-   Authendicate if asked
-   Select weather stations to be used in configuration (1 for enable, 0 for disable)
-   Restart node server
-   Go to Admin console 
+### 2. Configure & Authenticate in PG3x
+1. Install and start the **Netatmo Home Control** node server from the PG3x Node Server Store.
+2. Authentication uses **PG3 Managed OAuth2** automatically—no credential parameters are shown or needed. Simply click the **Authenticate** button at the top of the PG3x UI.
+3. Sign in with your Netatmo / Legrand account and click **Accept** to grant Home + Control access (`read_magellan`, `write_magellan`, `read_smarther`, `write_smarther`, `read_mhs1`, `write_mhs1`).
+4. Once redirected back to PG3x, the node server will automatically verify the webhook connection, register with Netatmo (`/webhooks/v1/`), fetch home scenarios, and discover your rooms and Home + Control devices.
 
-### Node Settings
-The settings for this node are:
+### 3. Selecting Homes (Optional)
+- After initial discovery, each Netatmo home with Home + Control devices is added as a custom parameter in PG3x Configuration with a default value of `1` (Enabled).
+- To exclude a home, change its parameter value to `0`, click **Save Changes**, and **Restart** the node server.
 
-#### Short Poll
-   * Query system instantaneous data. The default is 5 minutes - sends a heart beat as well 0->1 or 1 -> 0
-#### Long Poll
-   * Query System for all data - mostly update battery state. The default is 60 minutes.
+*(Advanced users who prefer to use their own Netatmo Developer App may manually create `clientID` and `clientSecret` entries under Custom Configuration Parameters, restart, and click **Authenticate**; otherwise, leave those fields absent to use PG3 OAuth.)*
 
-#### ClientID
-   * Your Netatmo App Client ID
+---
 
-#### ClientSecret
-   * Your Netatmo App Client Secret
+## Polling & Webhook Diagnostics
+- **Connection Status (`GV29`)**: `1` (**Connected**) when webhook test and Netatmo registration succeed or webhook events arrive; `0` (**Disconnected**) when operating in polling fallback mode.
+- **Webhook Test (`GV30`)**: Shows the result of the startup or on-demand **Test Connection** (`TESTCON`) portal loopback test (`0: Idle`, `1: Testing...`, `2: Success`, `3: Timeout`, `4: Failure`).
+- **Last Update (`GV28`, `uom=151`)**: Unix timestamp of the most recent Netatmo data or webhook update on the Controller node.
+- **Short Poll (`shortPoll`)**: Default is **300 seconds (5 minutes)**. Toggles the controller heartbeat (`DON`/`DOF`) and performs a safety-net status sync (`/homestatus`), while webhooks push instant switch/remote updates between polls.
+- **Long Poll (`longPoll`)**: Default is **3600 seconds (60 minutes)**. Refreshes OAuth tokens, verifies/re-registers webhooks if disconnected, refreshes home topology (`/homesdata`), updates 30-minute energy readings (`/getmeasure`), and updates all room and device drivers.
 
-#### TEMP_UNIT
-   * C (default) of F
+## Release Notes
+- **0.3.1**
+  - Upgraded to `netatmo_core.py` shared OAuth2 + Webhook architecture (PG3 Shared OAuth, HTTP retries with timeouts, strict secret redaction, `/webhooks/v1/` + legacy fallback, ISY Portal loopback test `GV30`/`TESTCON`, HMAC-SHA256 `X-Netatmo-Secret` verification, and background webhook worker queue).
+  - Real-time `device_event` and `home_status` webhook handling: wireless remote (`NLT`/`NLIS`/`NLIV`) presses trigger `DON` commands, and outlet/light changes update drivers immediately.
+  - Enforced strict post-`CONFIGDONE` initialization order with dynamic JSON profile loading (`updateJsonProfile`), dynamic `HOMESCENARIO` options, uppercase alphanumeric profile IDs, single-UOM editors (no `uom=25` fallbacks on measurements), `GV3` (`uom=151`) timestamps, and change-only driver publishing (`force=False`).
+  - Fixed `/setstate` JSON payloads, `update_home_data` module merging (preserving `bridge` and `energy_kwh`), `get_home_status` dict/string handling, `POWER`/`LIGHT` driver UOMs (`uom=73` Watts, `uom=33` kWh), and `GATEWAY` scenario index execution.
+  - Added full unit test suite (`run_tests.py`).
+- **0.1.8**
+  - Initial PG3x OAuth2 release.
 
-## Requirements
-   * PG3x ver 3.3.0 or greater
-   * UDI_interfae 3.1.1 or greater
-
-# Release Notes
-
-- 0.1.0 02/07/2024
-   - Initial version published to github - No support for MAX/Boost - API not working 
+## License
+MIT License

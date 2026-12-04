@@ -7,408 +7,470 @@ Copyright (C) 2023 Universal Devices
 MIT License
 """
 
-
+import sys
+import threading
 import time
 import traceback
-import re
-import sys
 
 try:
     import udi_interface
+
     logging = udi_interface.LOGGER
     Custom = udi_interface.Custom
 except ImportError:
     import logging
+
     logging.basicConfig(level=logging.DEBUG)
 
-#from NetatmoOauth import NetatmoCloud
 from NetatmoOauthHomeCtrl import NetatmoOauthHomeCtrl
-from  udiNetatmoHomeCtrlRoom import udiNetatmoHomeCtrlRoom, udiNetatmoEnergyRoom
-#from nodes.controller import Controller
-#from udi_interface import logging, Custom, Interface
-version = '0.1.8'
+from netatmo_core import NetatmoWebhookControllerMixin
+from udiNetatmoHomeCtrlRoom import udiNetatmoHomeCtrlRoom
 
-#polyglot = None
-#myNetatmo = None
-#controller = None
+version = "0.3.1"
 
-#id = 'controller'
-#drivers = [
-#        {'driver': 'ST', 'value':0, 'uom':2},
-#        ]
 
-class NetatmoController(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, prepare_node_adr, NET_setDriver, t_mode2ISY, node_queue, wait_for_node_done, con_state2ISY, convert_temp_unit, heartbeat
-    from udiProfileUpdate import udiProfileUpdate
+class NetatmoController(udi_interface.Node, NetatmoWebhookControllerMixin):
+    from udiNetatmoLib import (
+        apply_profile_driver_names,
+        bool2ISY,
+        con_state2ISY,
+        convert_temp_unit,
+        heartbeat,
+        node_queue,
+        prepare_node_adr,
+        t_mode2ISY,
+        update_dynamic_profile,
+        wait_for_node_done,
+    )
+
     def __init__(self, polyglot, primary, address, name):
         super(NetatmoController, self).__init__(polyglot, primary, address, name)
-        logging.debug('NetatmoController Initializing')
+        logging.debug("NetatmoController Initializing")
         logging.setLevel(10)
         self.poly = polyglot
 
-        self.id = 'controller'
-        self.drivers = [{'driver': 'ST', 'value': 0, 'uom': 25}]
+        self.id = "CONTROLLER"
+        self.drivers = [
+            {"driver": "ST", "value": 0, "uom": 25, "name": "NodeServer State"},
+            {"driver": "GV28", "value": 0, "uom": 151, "name": "Last Update"},
+            {"driver": "GV29", "value": 99, "uom": 25, "name": "Connection Status"},
+            {"driver": "GV30", "value": 0, "uom": 25, "name": "Webhook Test"},
+        ]
+        self.apply_profile_driver_names()
+
         self.accessTokenEn = True
         self.accessToken = None
         self.nodeDefineDone = False
         self.configDone = False
+        self._controller_added = False
+        self._start_lock = threading.Lock()
         self.name = name
         self.primary = primary
         self.address = address
+        self.node = self
         self.temp_unit = 0
-        self.nodes_in_db = self.poly.getNodesFromDb()
-        self.myNetatmo = NetatmoOauthHomeCtrl(self.poly, 'read_magellan write_magellan read_smarther write_smarther read_mhs1 write_mhs1')
+        self.nodes_in_db = []
+        self.home_ids = {}
+        self.home_list = []
+        self.discovered_scenarios = None
+        self.myNetatmo = NetatmoOauthHomeCtrl(
+            self.poly,
+            "read_magellan write_magellan read_smarther write_smarther read_mhs1 write_mhs1",
+        )
         self.hb = 0
-        self.webhook_registered = False
-        self.Notices = Custom(self.poly, 'notices')
+        self._init_webhook_state("NetatmoHomeCtrl", test_timeout=5)
         self.n_queue = []
 
         self.poly.subscribe(self.poly.STOP, self.stopHandler)
-        self.poly.subscribe(self.poly.CUSTOMPARAMS, self.myNetatmo.customParamsHandler)
-        self.poly.subscribe(self.poly.CUSTOMDATA, self.myNetatmo.customDataHandler)
+        self.poly.subscribe(self.poly.START, self.start, address)
+        self.poly.subscribe(self.poly.CUSTOMPARAMS, self.customParamsHandler)
         self.poly.subscribe(self.poly.CUSTOMNS, self.myNetatmo.customNsHandler)
         self.poly.subscribe(self.poly.OAUTH, self.myNetatmo.oauthHandler)
         self.poly.subscribe(self.poly.CONFIGDONE, self.configDoneHandler)
         self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
         self.poly.subscribe(self.poly.POLL, self.systemPoll)
-        self.poly.subscribe(self.poly.WEBHOOK, self.webhookHandler)
+        self.poly.subscribe(self.poly.WEBHOOK, self.webhook)
 
-        self.home_list = []
-
-        self.poly.addNode(self)
-        self.node = self.poly.getNode(self.address)
-        self.nodes_in_db = self.poly.getNodesFromDb()
-        self.poly.updateProfile()
+        # Dynamic profile update and node additions are deferred until after PG3x CONFIGDONE
         self.poly.ready()
-        self.start()
 
-       
+    def _ensure_controller_node(self):
+        if not self.configDone:
+            logging.info(
+                "Deferring controller node addition until PG3x completes initialization (CONFIGDONE)"
+            )
+            return False
+        with self._start_lock:
+            if not self._controller_added:
+                self._controller_added = True
+                self.poly.addNode(self)
+                self.wait_for_node_done()
+                self.node = self.poly.getNode(self.address) or self
+        return True
 
     def start(self):
-        logging.info('Executing start')
-        #self.myNetatmo = NetatmoWeather(self.poly)
-        #self.accessToken = self.myNetatmo.getAccessToken()
-        #logging.debug('Waiting start: {} {} {}'.format(self.configDone, self.myNetatmo.customParamsDone(), self.myNetatmo.customNsDone()))
-        while not (self.configDone and self.myNetatmo.customParamsDone() and self.myNetatmo.customNsDone()):
-        #while not (self.configDone):
-            time.sleep(2)
-            logging.debug('Waiting for config to complete {} {} {}'.format(self.configDone, self.myNetatmo.customParamsDone(),  self.myNetatmo.customNsDone()))
-        #time.sleep(1)
-        #if self.refreshToken and self.client_ID and self.client_SECRET:
-        #    self.myNetatmo._insert_refreshToken(self.refreshToken, self.client_ID, self.client_SECRET)
-        #    logging.debug('AccessToken = {}'.format(self.accessToken))
-
-            
-        while not self.myNetatmo.authendicated():
-            logging.warning('Access token is not yet available. Please authenticate.')
-            self.poly.Notices['auth'] = 'Please initiate authentication'
-            time.sleep(5)            
-
-        
-        time.sleep(1)
-        self.poly.Notices.clear()    
-
-        homes_dict = self.myNetatmo.get_homectrl_homes()
-        if homes_dict:
-            self.node.setDriver('ST', 1, True, True)
-        logging.debug('Home ids: {}'.format(homes_dict))
-
-        for home_id, home in homes_dict.items():
-            logging.debug('home-id, home {} - {}'.format(home_id, home))
-            if home['name'] not in self.myNetatmo.customParameters:
-                self.myNetatmo.customParameters[home['name']] = 1
-                self.home_list.append(home)
-                logging.info('Adding {} to node new'.format(home['name']))                
-            else:
-                if self.myNetatmo.customParameters[home['name']] == 1:
-                    self.home_list.append(home)
-                    logging.info('Adding {} to node'.format(home['name']))
-   
-        self.temp_unit = self.convert_temp_unit(self.myNetatmo.temp_unit)
-        logging.debug('TEMP_UNIT: {}'.format(self.temp_unit ))
-
-        while not (self.myNetatmo.customParamsDone() and self.myNetatmo.customNsDone() and self.configDone):
-            logging.info('Waiting for configuration to complete')
+        logging.info("Executing start")
+        while not self.configDone:
             time.sleep(1)
-        #update data
+            logging.debug("Waiting for PG3x CONFIGDONE to complete")
+
+        self.update_dynamic_profile(self.discovered_scenarios)
+        self._ensure_controller_node()
+
+        # Start ISY Portal webhook listener and perform initial loopback test
+        self.init_webhook()
+        self.poly.Notices["webhook"] = "Checking webhook connection"
+        self.webhook_test()
+        test_time = 0
+        while self.webhookSuccess == "Unknown" and test_time < self.webhookTestTimeoutSeconds:
+            logging.debug(
+                f"Waiting for webhook test to complete ({self.webhookSuccess})"
+            )
+            time.sleep(1)
+            test_time += 1
+        if self.webhookSuccess != "Success":
+            logging.warning(
+                "Webhook test did not succeed - operating in polling mode until portal connection is ready"
+            )
+            self.poly.Notices["webhook"] = (
+                "Webhook test failed - enable PG3 Remote Connection at https://my.isy.io "
+                "(Select Tool | PG3 | Remote connection) for real-time updates"
+            )
+            self.node.setDriver("GV29", 0, True, False)
+        elif "webhook" in self.poly.Notices:
+            self.poly.Notices.delete("webhook")
+
+        while not (
+            self.configDone
+            and self.myNetatmo.customParamsDone()
+            and self.myNetatmo.customNsDone()
+        ):
+            time.sleep(2)
+            logging.debug(
+                "Waiting for config to complete {} {} {}".format(
+                    self.configDone,
+                    self.myNetatmo.customParamsDone(),
+                    self.myNetatmo.customNsDone(),
+                )
+            )
+
+        self.update_dynamic_profile(self.discovered_scenarios)
+
+        while not self.myNetatmo.authendicated():
+            logging.warning("Access token is not yet available. Please authenticate.")
+            if "auth" not in self.poly.Notices:
+                self.poly.Notices["auth"] = "Please initiate authentication"
+            time.sleep(5)
+
+        time.sleep(1)
+        if "auth" in self.poly.Notices:
+            self.poly.Notices.delete("auth")
+
+        self.home_list = []
+        self.home_ids = self.myNetatmo.get_homectrl_homes()
+        if not self.home_ids:
+            for attempt in range(1, 4):
+                logging.warning(
+                    f"No homes returned from Netatmo (attempt {attempt}/3); retrying in 5s..."
+                )
+                time.sleep(5)
+                self.home_ids = self.myNetatmo.get_homectrl_homes()
+                if self.home_ids:
+                    break
+        if self.home_ids:
+            self.node.setDriver("ST", 1, True, False)
+
+        for home_id, home in self.home_ids.items():
+            logging.debug("home-id, home {} - {}".format(home_id, home))
+            if home["name"] not in self.myNetatmo.customParameters:
+                self.myNetatmo.customParameters[home["name"]] = 1
+                self.home_list.append(home)
+                logging.info("Adding {} to node new".format(home["name"]))
+            else:
+                if int(self.myNetatmo.customParameters[home["name"]]) == 1:
+                    self.home_list.append(home)
+                    logging.info("Adding {} to node".format(home["name"]))
+
+        self.temp_unit = self.convert_temp_unit(self.myNetatmo.temp_unit)
+        logging.debug("TEMP_UNIT: {}".format(self.temp_unit))
+
+        if self.webhookSuccess != "Success" and self.home_ids:
+            logging.info("Retrying webhook test after network/API connection established")
+            self.webhook_test()
+            test_time = 0
+            while (
+                self.webhookSuccess == "Unknown"
+                and test_time < self.webhookTestTimeoutSeconds
+            ):
+                time.sleep(1)
+                test_time += 1
+
+        self.webhook_registered = self.myNetatmo.add_webhook()
+        self.node.setDriver(
+            "GV29",
+            1 if (self.webhook_registered and self.webhookSuccess == "Success") else 0,
+            True,
+            False,
+        )
+
+        # Fetch status and scenarios for enabled homes
+        any_valid = False
         for home in self.home_list:
-            self.myNetatmo.get_home_status(home)
-            scenario_list = self.myNetatmo.get_homes_scenarios(home['id'])
-            logging.debug('scenario List: {}'.format(scenario_list))
-            if len(scenario_list) > 0:
-                self.udiProfileUpdate(scenario_list)
+            if self._has_valid_home_status(self.myNetatmo.get_home_status(home["id"])):
+                any_valid = True
+            scenario_list = self.myNetatmo.get_homes_scenarios(home["id"])
+            if scenario_list:
+                self.discovered_scenarios = scenario_list
+                self.update_dynamic_profile(self.discovered_scenarios)
+        if any_valid:
+            self.node.setDriver("GV28", int(time.time()), True, False, 151)
 
         self.addNodes()
-        self.wait_for_node_done()
-        self.poly.updateProfile()
+        self._start_webhook_worker()
 
-        # Setup webhook listener
-        try:
-            self.poly.webhookStart({"name": "NetatmoHomeCtrl"})
-            logging.info("Webhook service started on portal")
-        except Exception as e:
-            logging.warning(f"Could not start webhook service on portal: {e}")
-
-        # Check for configured or auto-detected webhook URL
-        webhook_url = self.myNetatmo.customParameters.get('WEBHOOK_URL')
-        if not webhook_url:
-            uuid = getattr(self.poly, 'uuid', None)
-            profile_num = getattr(self.poly, 'profileNum', None)
-            if uuid and profile_num:
-                webhook_url = f"https://my.isy.io/api/eisy/pg3/webhook/noresponse/{uuid}/{profile_num}"
-
-        if webhook_url and webhook_url.startswith("https://"):
-            logging.info(f"Registering webhook URL with Netatmo: {webhook_url}")
-            res = self.myNetatmo.add_webhook(webhook_url)
-            if res and res.get('status') == 'ok':
-                self.webhook_registered = True
-                logging.info("Netatmo webhook successfully registered")
-            else:
-                logging.warning(f"Netatmo add_webhook returned: {res}")
-        else:
-            logging.info("No valid HTTPS WEBHOOK_URL available; operating in polling mode")
-
-
-    def addNodes(self):        
-        logging.info('Adding rooms of selected homes')
-        selected = False
-        #primary_gateway_list = ['NAPlug'] # controller is there for sure 
-        node_adr_list = [self.id]
-        for indx, home  in enumerate(self.home_list):
-            logging.debug('Adding rooms  {}'.format(home))
-            home_name = self.poly.getValidName(home['name'])
-            if 'rooms' in home:
-                for room_indx, room in enumerate(home['rooms']):
-                    # check if control valve is on room:
+    def addNodes(self):
+        if not self.configDone:
+            logging.info(
+                "Deferring addNodes until PG3x completes initialization (CONFIGDONE)"
+            )
+            return
+        logging.info("Adding rooms of selected homes")
+        node_adr_list = [self.address]
+        for home in self.home_list:
+            logging.debug("Adding rooms {}".format(home))
+            home_name = self.poly.getValidName(home["name"])
+            if "rooms" in home:
+                for room in home["rooms"]:
                     device_found = False
-                    logging.debug('Rooms {}'.format(room))
-                    if 'module_ids' in room:
-                        for mod_id, mod_adr in enumerate(room['module_ids']):
-                            logging.debug('Parsing module IDs {} {}'.format(mod_id, mod_adr ))
-                            if self.myNetatmo.isControlDevice(home, mod_adr):#'modules' in home:
+                    if "module_ids" in room:
+                        for mod_adr in room["module_ids"]:
+                            if self.myNetatmo.isControlDevice(home, mod_adr):
                                 device_found = True
-                                node_adr_list.append(self.prepare_node_adr(mod_adr,14))
-                                #for mod_idx, module in enumerate(home['modules']):                                                            
-                                #    if module['id'] == mod_id and module['type'] in self._device_list:
-                                #        device_found = True
+                                dev_adr = self.poly.getValidAddress(
+                                    self.prepare_node_adr(mod_adr, 14)
+                                )
+                                node_adr_list.append(dev_adr)
                     if device_found:
-                        room_name = self.poly.getValidName(room['name'])
-                        node_name = home_name+'-'+room_name
-                        room_node = 'room'+ self.prepare_node_adr(room['id'], 10)
+                        room_name = self.poly.getValidName(room["name"])
+                        node_name = home_name + "-" + room_name
+                        room_node = "room" + self.prepare_node_adr(room["id"], 10)
                         node_address = self.poly.getValidAddress(room_node)
-                        logging.debug('adding room node : {} {} {} {} {} {}'.format(node_address, node_address, node_name,  self.myNetatmo, home, room['id']))
-                        if self.myNetatmo.room_has_energy(home, room['id']):
-                            temp = udiNetatmoEnergyRoom(self.poly, node_address, node_address, node_name,  self.myNetatmo, home, room['id'])
-                        else:
-                            temp = udiNetatmoHomeCtrlRoom(self.poly, node_address, node_address, node_name,  self.myNetatmo, home, room['id'])
+                        logging.debug(
+                            "adding room node : {} {} {}".format(
+                                node_address, node_name, room["id"]
+                            )
+                        )
+                        temp = udiNetatmoHomeCtrlRoom(
+                            self.poly,
+                            node_address,
+                            node_address,
+                            node_name,
+                            self.myNetatmo,
+                            home,
+                            room["id"],
+                        )
                         node_adr_list.append(node_address)
                         while not temp.node_ready:
-                            logging.debug( 'Waiting for node {}-{} to be ready'.format(home_name, node_name))
+                            logging.debug(
+                                "Waiting for node {}-{} to be ready".format(
+                                    home["id"], node_name
+                                )
+                            )
                             time.sleep(1)
-            
-        #removing unused nodes
 
-        while not self.configDone:
-            logging.info('Waiting for config to comlete')
-            time.sleep(1)
-        logging.debug('Checking for nodes not used - node list {} - {} {}'.format(node_adr_list, len(self.nodes_in_db), self.nodes_in_db))
-        for nde, node in enumerate(self.nodes_in_db):
-            #node = self.nodes_in_db[nde]
-            logging.debug('Scanning db for extra nodes : {}'.format(node))
-            if node['primaryNode'] not in node_adr_list:
-                logging.debug('Removing primary node : {} {}'.format(node['name'], node))
-                self.poly.delNode(node['address'])
-            elif node['address'] not in node_adr_list:
-                logging.debug('Removing sub node : {} {}'.format(node['name'], node))
-                self.poly.delNode(node['address'])
+        # Clean up stale/orphaned nodes only when homes were discovered
+        if getattr(self, "home_ids", None):
+            for node in self.nodes_in_db:
+                logging.debug("Scanning db for extra nodes : {}".format(node))
+                if node["primaryNode"] not in node_adr_list:
+                    logging.debug(
+                        "Removing primary node : {} {}".format(node["name"], node)
+                    )
+                    self.poly.delNode(node["address"])
+                elif node["address"] not in node_adr_list:
+                    logging.debug(
+                        "Removing sub node : {} {}".format(node["name"], node)
+                    )
+                    self.poly.delNode(node["address"])
+        else:
+            logging.warning(
+                "No homes discovered from Netatmo API; skipping node cleanup to preserve existing nodes"
+            )
 
         self.nodeDefineDone = True
 
+    def _has_valid_home_status(self, status) -> bool:
+        return (
+            isinstance(status, dict)
+            and ("rooms" in status or "modules" in status)
+            and "error" not in status
+        )
+
     def update_ISY_data(self):
-        logging.info('update_ISY_data executing:')
+        logging.info("update_ISY_data executing:")
         nodes = self.poly.nodes()
         for nde in nodes:
-            if nde.address != 'controller':   # but not the setup node
-                logging.debug('updating node {} data'.format(nde))
+            if nde.address != "controller":
+                logging.debug("updating node {} data".format(nde))
                 nde.updateISYdrivers()
 
+    def customParamsHandler(self, userParams):
+        self.myNetatmo.customParamsHandler(userParams)
+        self.temp_unit = self.convert_temp_unit(self.myNetatmo.temp_unit)
+
     def configDoneHandler(self):
-        # We use this to discover devices, or ask to authenticate if user has not already done so
-        self.poly.Notices.clear()
-        logging.info('configDoneHandler called')
-        #self.myNetatmo.updateOauthConfig()
+        if self.myNetatmo.customParamsDone() and "client" in self.poly.Notices:
+            self.poly.Notices.delete("client")
+        logging.info("configDoneHandler called")
         self.nodes_in_db = self.poly.getNodesFromDb()
-        logging.debug('Nodes in Nodeserver - before cleanup: {} - {}'.format(len(self.nodes_in_db),self.nodes_in_db))
+        logging.debug(
+            "Nodes in Nodeserver - before cleanup: {} - {}".format(
+                len(self.nodes_in_db), self.nodes_in_db
+            )
+        )
         self.configDone = True
-        
-        #res = self.myNetatmo.get_home_info()
-        #logging.debug('retrieved get_home_info data {}'.format(res))
+        if hasattr(self.poly, "setCustomParamsDoc"):
+            self.poly.setCustomParamsDoc()
+        self.update_dynamic_profile(self.discovered_scenarios)
+        self._ensure_controller_node()
 
-        #res = self.myNetatmo.get_weather_info()
-        #logging.debug('retrieved get_weather_info data {}'.format(res))
+    def _handle_webhook_message(self, payload):
+        logging.info(f"[WEBHOOK WORKER] Processing payload: {payload}")
+        self.node.setDriver("GV29", 1, True, False)
+        result = self.myNetatmo.process_webhook_data(payload)
+        updated_homes = result.get("updated_homes", set()) if isinstance(result, dict) else set()
+        pressed_modules = result.get("pressed_modules", []) if isinstance(result, dict) else []
+        logging.info(
+            f"[WEBHOOK WORKER] updated_homes={updated_homes}, pressed_modules={pressed_modules}"
+        )
+        if not self.nodeDefineDone:
+            return
 
-        #res = self.myNetatmo.get_weather_info2()
-        #logging.debug('retrieved get_weather_info2 data2 {}'.format(res))
+        if pressed_modules:
+            for nde in self.poly.nodes():
+                if hasattr(nde, "module_id") and nde.module_id in pressed_modules:
+                    if hasattr(nde, "button_press"):
+                        nde.button_press()
 
-        #self.poly.discoverDevices()
+        if updated_homes or pressed_modules:
+            now_ts = int(time.time())
+            self.node.setDriver("GV28", now_ts, True, False, 151)
 
-    def update(self, command):
+        if updated_homes:
+            for nde in self.poly.nodes():
+                if nde.address != "controller":
+                    nde_home = getattr(nde, "home_id", None)
+                    if nde_home is None or nde_home in updated_homes:
+                        logging.info(
+                            f"[WEBHOOK WORKER] Updating ISY drivers for node {nde.address} ({nde.name})"
+                        )
+                        nde.updateISYdrivers()
+
+    def update(self, command=None):
         self.updateISYdrivers()
-              
+        if self.nodeDefineDone:
+            any_valid = False
+            for home in self.home_list:
+                if self._has_valid_home_status(
+                    self.myNetatmo.get_home_status(home["id"])
+                ):
+                    any_valid = True
+            if any_valid:
+                self.node.setDriver("GV28", int(time.time()), True, False, 151)
+            self.update_ISY_data()
+
     def updateISYdrivers(self):
         try:
-            if self.node is not None:
-                self.node.setDriver('ST', 1, True, True)
-        except Exception as e:
-            logging.error(f'eISY/Polisy appears offline: {e}')
-            if self.node is not None:
-                self.node.setDriver('ST', 0, True, True)
+            self.node.setDriver("ST", 1, True, False)
+        except Exception:
+            logging.error("eISY/Polisy appears offline")
+            self.node.setDriver("ST", 0, True, False)
+
+    def setOffline(self):
+        if self.node is not None:
+            self.node.setDriver("ST", 0, True, False)
 
     def updateEnergy(self):
         pass
 
-    def webhookHandler(self, data):
-        logging.info(f"Webhook event received: {data}")
-        try:
-            payload = data
-            if isinstance(data, str):
-                import json
-                payload = json.loads(data)
-            elif isinstance(data, dict) and 'body' in data:
-                if isinstance(data['body'], str):
-                    import json
-                    payload = json.loads(data['body'])
-                elif isinstance(data['body'], dict):
-                    payload = data['body']
-
-            if not isinstance(payload, dict):
-                return
-
-            push_type = payload.get('push_type')
-            event_type = payload.get('event_type')
-            home_id = payload.get('home_id')
-            module_id = payload.get('module_id') or payload.get('device_id')
-
-            logging.info(f"Parsed webhook event: push_type={push_type}, event_type={event_type}, module_id={module_id}")
-
-            # 1. Device event (e.g. NLT wireless switch/remote press)
-            if push_type == 'device_event':
-                for node in self.poly.nodes():
-                    if hasattr(node, 'module_id') and node.module_id == module_id:
-                        if hasattr(node, 'button_press'):
-                            node.button_press()
-                if home_id:
-                    self.myNetatmo.get_home_status(home_id)
-                    self.update_ISY_data()
-
-            # 2. State change (e.g. light switch or outlet toggled)
-            elif push_type == 'home_status' or event_type == 'status':
-                if 'data' in payload and 'modules' in payload['data']:
-                    for mod in payload['data']['modules']:
-                        mod_id = mod.get('id')
-                        for node in self.poly.nodes():
-                            if hasattr(node, 'module_id') and node.module_id == mod_id:
-                                if home_id and home_id in self.myNetatmo.home_data:
-                                    if 'modules' in self.myNetatmo.home_data[home_id] and mod_id in self.myNetatmo.home_data[home_id]['modules']:
-                                        self.myNetatmo.home_data[home_id]['modules'][mod_id].update(mod)
-                                node.updateISYdrivers()
-                elif home_id:
-                    self.myNetatmo.get_home_status(home_id)
-                    self.update_ISY_data()
-
-        except Exception as e:
-            logging.error(f"Error handling webhook data: {e}")
-
-    def systemPoll (self, polltype):
-        #if self.nodeDefineDone:
-        logging.info('System Poll executing: {}'.format(polltype))
+    def systemPoll(self, polltype):
+        if not self.nodeDefineDone:
+            logging.info("System Poll - Waiting for all nodes to be added")
+            return
+        logging.info("System Poll executing: {}".format(polltype))
         nodes = self.poly.nodes()
         if nodes:
-        #logging.debug('nodes : {}'.format(nodes))
             try:
-                if 'longPoll' in polltype:
-                    #Keep token current
-                    #self.node.setDriver('GV0', self.temp_unit, True, True)
-                    
-                    #self.myNetatmo.refresh_token()
+                if "longPoll" in polltype:
+                    self.myNetatmo.authendicated()
+                    if self.webhookSuccess != "Success":
+                        self.webhook_test()
+                    if not self.webhook_registered:
+                        self.webhook_registered = self.myNetatmo.add_webhook()
+                    self.node.setDriver(
+                        "GV29",
+                        1
+                        if (self.webhook_registered and self.webhookSuccess == "Success")
+                        else 0,
+                        True,
+                        False,
+                    )
                     self.myNetatmo.get_homes_info()
-                    for home_id in self.myNetatmo.homes_list:
-                        self.myNetatmo.get_home_status(self.myNetatmo.homes_list[home_id])
+                    any_valid = False
+                    for home in self.home_list:
+                        if self._has_valid_home_status(
+                            self.myNetatmo.get_home_status(home["id"])
+                        ):
+                            any_valid = True
+                    if any_valid:
+                        self.node.setDriver("GV28", int(time.time()), True, False, 151)
 
-
-                        #self.myNetatmo.update_weather_info_instant(home)
-                    #nodes = self.poly.getNodes()
                     for nde in nodes:
-                        if nde.address != 'controller':   # but not the setup node
-                            logging.debug('updating node {} data'.format(nde))
+                        if nde.address != "controller":
+                            logging.debug("updating node {} data".format(nde))
                             nde.updateISYdrivers()
-                            nde.updateEnergy()
-                                                
-                if 'shortPoll' in polltype:
-                    #self.heartbeat()
-                    #self.myNetatmo.refresh_token()
-                    logging.debug('shortpoll  {}'.format(self.myNetatmo.homes_list))
-                    for home_id in self.myNetatmo.homes_list:
-                        logging.debug('shortpoll loop {}'.format(self.myNetatmo.homes_list[home_id]))
-                        self.myNetatmo.get_home_status(self.myNetatmo.homes_list[home_id])
+                            if hasattr(nde, "updateEnergy"):
+                                nde.updateEnergy()
+
+                if "shortPoll" in polltype:
+                    self.heartbeat()
+                    any_valid = False
+                    for home in self.home_list:
+                        if self._has_valid_home_status(
+                            self.myNetatmo.get_home_status(home["id"])
+                        ):
+                            any_valid = True
+                    if any_valid:
+                        self.node.setDriver("GV28", int(time.time()), True, False, 151)
                     for nde in nodes:
-                        if nde.address != 'controller':   # but not the setup node
-                            logging.debug('updating node {} data'.format(nde))
+                        if nde.address != "controller":
+                            logging.debug("updating node {} data".format(nde))
                             nde.updateISYdrivers()
             except Exception as e:
-                    logging.error('Exeption occcured : {}'.format(e))
-    
-                
-        #else:
-        #    logging.info('System Poll - Waiting for all nodes to be added')
- 
+                logging.error("Exeption occcured : {}".format(e))
 
     def stopHandler(self):
-        logging.info("Stopping Netatmo Controller NodeServer")
-        if getattr(self, 'webhook_registered', False):
-            try:
-                self.myNetatmo.drop_webhook()
-            except Exception as e:
-                logging.error(f"Error dropping webhook: {e}")
-        # Set nodes offline
+        self._stop_webhook_worker()
+        if self.node is not None:
+            self.node.setDriver("GV29", 0, True, False)
         for node in self.poly.nodes():
-            if hasattr(node, 'setOffline'):
-                #node.setDriver('ERR', 1)
+            if hasattr(node, "setOffline"):
                 node.setOffline()
         self.poly.stop()
-        
-    commands = {        
-                    'UPDATE'    : update,
+
+    commands = {
+        "UPDATE": update,
+        "TESTCON": NetatmoWebhookControllerMixin.webhook_test,
     }
+
 
 if __name__ == "__main__":
     try:
-        logging.info ('starting')
-        logging.info('Starting Netatmo Controller')
+        logging.info("starting")
+        logging.info("Starting Netatmo Controller")
         polyglot = udi_interface.Interface([], {"enableWebhook": True})
-        #polyglot.start('0.2.31')
-
-        polyglot.start({ 'version': version, 'requestId': True })
-
-        # Show the help in PG3 UI under the node's Configuration option
-        polyglot.setCustomParamsDoc()
-
-        # Update the profile files
-        #polyglot.updateProfile()
-
-        # Implements the API calls & Handles the oAuth authentication & token renewals
-        #myNetatmo = NetatmoWeather(polyglot)
-
-        # then you need to create the controller node
-        NetatmoController(polyglot, 'controller', 'controller', 'Netatmo Home')
-
-        # subscribe to the events we want
-        # polyglot.subscribe(polyglot.POLL, pollHandler)
-
-        # We can start receive events
-        polyglot.ready()
-
-        # Just sit and wait for events
+        polyglot.start({"version": version, "requestId": True})
+        NetatmoController(polyglot, "controller", "controller", "Netatmo Home")
         polyglot.runForever()
 
     except (KeyboardInterrupt, SystemExit):
@@ -417,6 +479,3 @@ if __name__ == "__main__":
     except Exception:
         logging.error(f"Error starting Nodeserver: {traceback.format_exc()}")
         polyglot.stop()
-
-
-

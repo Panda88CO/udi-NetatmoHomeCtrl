@@ -7,496 +7,419 @@ Copyright (C) 2023 Universal Devices
 MIT License
 """
 
-
-import time
-import traceback
-import re
+import threading
 
 try:
     import udi_interface
+
     logging = udi_interface.LOGGER
     Custom = udi_interface.Custom
 except ImportError:
     import logging
+
     logging.basicConfig(level=logging.DEBUG)
 
 
-#from nodes.controller import Controller
-#from udi_interface import logging, Custom, Interface
-class udiNetatmoPower(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, NET_setDriver, on_state2ISY, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
+class _HomeCtrlDeviceBase(udi_interface.Node):
+    """Shared lifecycle and offline helpers for Netatmo Home+Control device nodes."""
 
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
-        super().__init__(polyglot, primary, address, name)
-        logging.debug('__init__ udiNetatmoPower {} {} {} {} {}'.format(primary, address,name, home, module_id  ))
+    from udiNetatmoLib import (
+        apply_profile_driver_names,
+        battery2ISY,
+        bool2ISY,
+        con_state2ISY,
+        node_queue,
+        on_state2ISY,
+        t_mode2ISY,
+        update_ISY_data,
+        wait_for_node_done,
+    )
+
+    def _init_node_lifecycle(self, polyglot, primary, address, name, myNetatmo, home, module_id, node_id, drivers):
         self.poly = polyglot
-        self.myNetatmo= myNetatmo
+        self.myNetatmo = myNetatmo
         self.module_id = module_id
-        self.home_id = home['id']
+        self.home_id = home["id"]
         self._home = home
         self.primary = primary
         self.address = address
-        self.name = name        
+        self.name = name
+        self.node = self
         self.n_queue = []
-        self.id = 'power'
-        self.drivers = [
-
-            {'driver' : 'GV0', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV2', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV1', 'value': 99,  'uom':25},       
-            {'driver' : 'ST', 'value': 99,  'uom':25}, 
-            ]
+        self.id = node_id
+        self.drivers = drivers
+        self.apply_profile_driver_names()
 
         self.node_ready = False
+        self.nodeDefineDone = False
+        self._start_lock = threading.Lock()
+        self._started = False
+
         self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
         self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
         self.poly.addNode(self)
         self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} Power Node'.format(self.name))  
-        time.sleep(1)
-        self.nodeDefineDone = True
-        self.node_ready = True
+        self.node = self.poly.getNode(address) or self
+        logging.info("Start {} {} Node".format(self.name, self.id))
+        self.n_queue = []
+        self.start()
 
     def start(self):
-        logging.debug('Executing udiNetatmoPower start')
-        self.updateISYdrivers()     
-        self.updateEnergy()
+        with self._start_lock:
+            if self._started:
+                return
+            self._started = True
+            logging.debug("Executing {} start".format(self.__class__.__name__))
+            self.updateISYdrivers()
+            self.nodeDefineDone = True
+            self.node_ready = True
+
+    def setOffline(self):
+        if self.node is not None:
+            self.node.setDriver("ST", 0)
 
     def updateEnergy(self):
-        self.myNetatmo.get_energy_kwh(self.home_id, self.module_id)
+        pass
+
+    def update(self, command=None):
+        self.myNetatmo.get_home_status(self.home_id)
+        self.update_ISY_data()
+
+
+class udiNetatmoPower(_HomeCtrlDeviceBase):
+    def __init__(self, polyglot, primary, address, name, myNetatmo, home, module_id):
+        super().__init__(polyglot, primary, address, name)
+        logging.debug(
+            "__init__ udiNetatmoPower {} {} {} {}".format(
+                primary, address, name, module_id
+            )
+        )
+        drivers = [
+            {"driver": "ST", "value": 99, "uom": 25, "name": "Outlet State"},
+            {"driver": "GV0", "value": 99, "uom": 25, "name": "Power State"},
+            {"driver": "GV1", "value": 0, "uom": 73, "name": "Instant Power"},
+            {"driver": "GV2", "value": 0, "uom": 33, "name": "30min Energy"},
+            {"driver": "GV3", "value": 0, "uom": 151, "name": "Last Update Time"},
+        ]
+        self._init_node_lifecycle(
+            polyglot, primary, address, name, myNetatmo, home, module_id, "POWER", drivers
+        )
+
+    def updateEnergy(self):
+        kwh = self.myNetatmo.get_energy_kwh(self.home_id, self.module_id)
+        if kwh is not None and self.node is not None:
+            self.node.setDriver("GV2", round(kwh, 2), True, False, 33)
 
     def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
+        logging.debug("updateISYdrivers Power {}".format(self.module_id))
+        if self.node is None:
+            return
+        if self.myNetatmo.get_module_online(self.home_id, self.module_id):
+            self.node.setDriver("ST", 1)
+            valid_data = False
 
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Power module data:')
-        if self.node is not None:
-            if self.myNetatmo.get_module_online(self.home_id, self.module_id):
-                self.NET_setDriver('ST', 1)
-                self.NET_setDriver('GV0', self.on_state2ISY(self.myNetatmo.get_state(self.home_id, self.module_id)))
-                p_used = self.myNetatmo.get_power_used(self.home_id, self.module_id)
-                self.NET_setDriver('GV1', int(p_used) if p_used is not None else 0, 33)
-                kwh = self.myNetatmo.get_power_kwh(self.home_id, self.module_id)
-                if kwh is not None:
-                    self.NET_setDriver('GV2', kwh, 33)
-                
+            on_state = self.myNetatmo.get_state(self.home_id, self.module_id)
+            if on_state is not None:
+                state_val = self.on_state2ISY(on_state)
+                if state_val != 99:
+                    self.node.setDriver("GV0", state_val)
+                    valid_data = True
+
+            p_used = self.myNetatmo.get_power_used(self.home_id, self.module_id)
+            if p_used is not None:
+                self.node.setDriver("GV1", int(p_used), True, False, 73)
+                valid_data = True
+
+            kwh = self.myNetatmo.get_power_kwh(self.home_id, self.module_id)
+            if kwh is not None:
+                self.node.setDriver("GV2", round(kwh, 2), True, False, 33)
+                valid_data = True
+
+            if valid_data:
+                last_ts = self.myNetatmo.get_last_update_time(self.home_id)
+                if last_ts is not None:
+                    self.node.setDriver("GV3", int(last_ts), True, False, 151)
+        else:
+            self.node.setDriver("ST", 0)
+
+    def _apply_power_state(self, on_off: int):
+        res = self.myNetatmo.set_state(self.home_id, self.module_id, on_off == 1)
+        if res and (not isinstance(res, dict) or res.get("status") != "error"):
+            prev_state = self.myNetatmo.get_state(self.home_id, self.module_id)
+            mods = self.myNetatmo.home_data.get(self.home_id, {}).get("modules", {})
+            if self.module_id in mods:
+                mods[self.module_id]["on"] = on_off == 1
+            if self.node is not None:
+                self.node.setDriver("GV0", on_off)
+            if prev_state is None or bool(prev_state) != (on_off == 1):
+                self.reportCmd("DON" if on_off == 1 else "DOF", 2)
+        else:
+            logging.error("outlet_control failed for {}".format(self.module_id))
+
     def outlet_control(self, command):
-        logging.debug('outlet_control called {}'.format(command))
-        val = command.get('value')
-        if val is None and 'query' in command:
-            val = command['query'].get('')
-        on_off = int(val) if val is not None else 0
-        logging.debug('Command data : {}'.format(on_off == 1))
-        if self.myNetatmo.set_state(self.home_id, self.module_id, on_off == 1):
-            self.NET_setDriver('GV0', on_off)
-        else:
-            self.NET_setDriver('GV0', 99)
-
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self.home_id)
-        self.update_ISY_data()       
-
-
-    commands = {        
-                'UPDATE': update,
-                'OUTLETCTRL' : outlet_control
-              }
-
-class udiNetatmoRemote(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, NET_setDriver, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
-
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
-        super().__init__(polyglot, primary, address, name)
-        logging.debug('__init__ udiNetatmoRemote {} {} {} {} {}'.format(primary, address,name, home, module_id  ))
-        self.poly = polyglot
-        self.myNetatmo= myNetatmo
-        self.module_id = module_id
-        self.home_id = home['id']
-        self._home = home
-        self.primary = primary
-        self.address = address
-        self.name = name        
-        self.n_queue = []
-        self.id = 'remote'
-        self.drivers = [
-
-            {'driver' : 'GV0', 'value': 99,  'uom':25},
-            {'driver' : 'GV2', 'value': 99,  'uom':25},
-            {'driver' : 'ST', 'value': 99,  'uom':25},
-            ]
-
-        self.node_ready = False
-        self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
-        self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
-        self.poly.addNode(self)
-        self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} Remote Node'.format(self.name))  
-        time.sleep(1)
-        self.nodeDefineDone = True
-        self.node_ready = True
-
-
-    def start(self):
-        logging.debug('Executing udiNetatmoRemote start')
-        self.updateISYdrivers()        
-
-
-    def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
-
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Remotes module data:')
-        if self.node is not None:
-            if self.myNetatmo.get_module_online(self.home_id, self.module_id):
-                self.NET_setDriver('ST',1)
-                self.NET_setDriver('GV2', round(self.myNetatmo.get_valve_bat_level(self.home_id, self.module_id)/1000, 2), 72)
-                self.NET_setDriver('GV0', self.battery2ISY(self.myNetatmo.get_valve_bat_state(self.home_id, self.module_id)))
-
-    def button_press(self):
-        logging.info(f'Remote {self.name} button pressed')
-        if self.node is not None:
-            self.reportCmd('DON', 1)
-
-    def updateEnergy(self):
-        pass
-
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self.home_id)
-        self.update_ISY_data()
-
-    commands = {        
-                'UPDATE': update,
-              }
-
-
-class udiNetatmoGateway(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, NET_setDriver, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
-
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
-        super().__init__(polyglot, primary, address, name)
-        logging.debug('__init__ udiNetatmoGateway {} {} {} {} {}'.format(primary, address,name, home, module_id ))
-        self.poly = polyglot
-        self.myNetatmo= myNetatmo
-        self.module_id = module_id
-        self.home_id = home['id']
-        self._home = home
-        self.primary = primary
-        self.address = address
-        self.name = name        
-        self.n_queue = []
-        self.id = 'gateway'
-        self.drivers = [
-
-            {'driver' : 'GV10', 'value': 99,  'uom':25},
-            {'driver' : 'ST', 'value': 99,  'uom':25},
-            ]
-
-        self.node_ready = False
-        self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
-        self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
-        self.poly.addNode(self)
-        self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} Remote Node'.format(self.name))  
-        time.sleep(1)
-        self.nodeDefineDone = True
-        self.node_ready = True
-
-
-    def start(self):
-        logging.debug('Executing udiNetatmoRemote start')
-        self.updateISYdrivers()        
-
-
-    def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
-
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Remotes module data:')
-        if self.node is not None:
-            if self.myNetatmo.get_module_online(self.home_id, self.module_id):
-                self.NET_setDriver('ST',1)
-                self.NET_setDriver('GV10', self.myNetatmo.get_wifi_strength(self.home_id, self.module_id))
-
-    def updateEnergy(self):
-        pass
-
-
-    def execute_scenario(self, command):
-        val = command.get('value')
-        if val is None and 'query' in command:
-            val = command['query'].get('')
-        try:
-            indx = int(val)
-        except (ValueError, TypeError):
-            indx = 0
-        if self.home_id in self.myNetatmo.home_scenarios and len(self.myNetatmo.home_scenarios[self.home_id]) > indx:
-            self.myNetatmo.launch_scenario(self.home_id, self.module_id, indx)
-        self.update_ISY_data()
-
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self.home_id)
-        self.update_ISY_data()
-
-    commands = {        
-                'UPDATE': update,
-                'SCENARIO' : execute_scenario,
-              }
-
-
-class udiNetatmoLights(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, NET_setDriver, on_state2ISY, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
-
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
-        super().__init__(polyglot, primary, address, name)
-        logging.debug('__init__ udiNetatmoLights {} {} {} {} {}'.format(primary, address,name, home, module_id ))
-        self.poly = polyglot
-        self.myNetatmo= myNetatmo
-        self.module_id = module_id
-        self.home_id = home['id']
-        self._home = home
-        self.primary = primary
-        self.address = address
-        self.name = name        
-        self.n_queue = []
-        self.id = 'light'
-        self.drivers = [
-
-            {'driver' : 'GV0', 'value': 99, 'uom':25}, 
-            {'driver' : 'GV1', 'value': 99, 'uom':25},       
-            {'driver' : 'ST', 'value': 99,  'uom':25}, 
-            ]
-
-        self.node_ready = False
-        self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
-        self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
-        self.poly.addNode(self)
-        self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} Lights Node'.format(self.name))  
-        time.sleep(1)
-        self.n_queue = []  
-        self.nodeDefineDone = True
-        self.node_ready = True
-
-
-    def start(self):
-        logging.debug('Executing udiNetatmoLights start')
-        self.updateISYdrivers()        
-        self.updateEnergy()
-
-
-    def updateEnergy(self):
-        self.myNetatmo.get_energy_kwh(self.home_id, self.module_id)
-   
-        
-    def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
-
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Lighth module data:')
-        if self.node is not None:
-            if self.myNetatmo.get_module_online(self.home_id, self.module_id):
-                self.NET_setDriver('ST',1)
-                self.NET_setDriver('GV0', self.on_state2ISY(self.myNetatmo.get_state(self.home_id, self.module_id)))
-                brightness = self.myNetatmo.get_brightness(self.home_id, self.module_id)
-                self.NET_setDriver('GV1', int(brightness) if brightness is not None else 0, 51)
-                
-    def brightness_control(self, command):
-        logging.debug('brightness_control called {}'.format(command))
-        val = command.get('value')
-        if val is None and 'query' in command:
-            val = command['query'].get('Lbrightness')
-        try:
-            brightness = int(val)
-        except (ValueError, TypeError):
-            brightness = 0
-        logging.debug('Command data : {}'.format(brightness))
-        if self.myNetatmo.set_brightness(self.home_id, self.module_id, brightness):
-            self.NET_setDriver('GV1', brightness)
-        else:
-            self.NET_setDriver('GV1', 99)
-
-    def light_control(self, command):
-        logging.debug('light_control called {}'.format(command))
-        val = command.get('value')
-        if val is None and 'query' in command:
-            val = command['query'].get('Lstate')
+        logging.debug("outlet_control called {}".format(command))
+        cmd = command or {}
+        query = cmd.get("query") or {}
+        val = cmd.get("value")
+        if val is None:
+            val = query.get("OSTATE.uom25", query.get("ostate.uom25", query.get("OSTATE", query.get(""))))
         try:
             on_off = int(val)
         except (ValueError, TypeError):
-            on_off = 0
-        logging.debug('Command data : {}'.format(on_off == 1))
-        if self.myNetatmo.set_state(self.home_id, self.module_id, on_off == 1):
-            self.NET_setDriver('GV0', on_off)
+            logging.error("outlet_control invalid value: {}".format(command))
+            return
+        self._apply_power_state(1 if on_off == 1 else 0)
+
+    def cmd_on(self, command=None):
+        self._apply_power_state(1)
+
+    def cmd_off(self, command=None):
+        self._apply_power_state(0)
+
+    commands = {
+        "UPDATE": _HomeCtrlDeviceBase.update,
+        "OUTLETCTRL": outlet_control,
+        "DON": cmd_on,
+        "DOF": cmd_off,
+    }
+
+
+class udiNetatmoRemote(_HomeCtrlDeviceBase):
+    def __init__(self, polyglot, primary, address, name, myNetatmo, home, module_id):
+        super().__init__(polyglot, primary, address, name)
+        logging.debug(
+            "__init__ udiNetatmoRemote {} {} {} {}".format(
+                primary, address, name, module_id
+            )
+        )
+        drivers = [
+            {"driver": "ST", "value": 99, "uom": 25, "name": "Remote State"},
+            {"driver": "GV0", "value": 99, "uom": 25, "name": "Battery Level"},
+            {"driver": "GV2", "value": 0, "uom": 72, "name": "Battery Voltage"},
+            {"driver": "GV3", "value": 0, "uom": 151, "name": "Last Update Time"},
+        ]
+        self._init_node_lifecycle(
+            polyglot, primary, address, name, myNetatmo, home, module_id, "REMOTE", drivers
+        )
+
+    def updateISYdrivers(self):
+        logging.debug("updateISYdrivers Remote {}".format(self.module_id))
+        if self.node is None:
+            return
+        if self.myNetatmo.get_module_online(self.home_id, self.module_id):
+            self.node.setDriver("ST", 1)
+            valid_data = False
+
+            bat_level = self.myNetatmo.get_battery_level(self.home_id, self.module_id)
+            if bat_level is not None:
+                self.node.setDriver("GV2", round(bat_level / 1000, 2), True, False, 72)
+                valid_data = True
+
+            bat_state = self.myNetatmo.get_battery_state(self.home_id, self.module_id)
+            if bat_state is not None:
+                bat_val = self.battery2ISY(bat_state)
+                if bat_val != 99:
+                    self.node.setDriver("GV0", bat_val)
+                    valid_data = True
+
+            if valid_data:
+                last_ts = self.myNetatmo.get_last_update_time(self.home_id)
+                if last_ts is not None:
+                    self.node.setDriver("GV3", int(last_ts), True, False, 151)
         else:
-            self.NET_setDriver('GV0', 99)
+            self.node.setDriver("ST", 0)
 
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self.home_id)
-        self.update_ISY_data()
-
-    commands = {        
-                'UPDATE': update,
-                'BRIGHTCTRL' : brightness_control,
-                'LIGHTCTRL' : light_control,
-              }
-
-'''
-class udiNetatmoValve(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, NET_setDriver, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
-
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
-        super().__init__(polyglot, primary, address, name)
-        self.poly = polyglot
-        self.myNetatmo= myNetatmo
-        self.module_id = module_id
-        self.home_id = home['id']
-        self._home = home
-        self.primary = primary
-        self.address = address
-        self.name = name        
-        self.n_queue = []
-        self.id = 'valve'
-        self.drivers = [
-
-            {'driver' : 'GV0', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV2', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV1', 'value': 99,  'uom':25},       
-            {'driver' : 'ST', 'value': 99,  'uom':25}, 
-            ]
-
-        self.node_ready = False
-        self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
-        self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
-        self.poly.addNode(self)
-        self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} valve Node'.format(self.name))  
-        time.sleep(1)
-        self.n_queue = []  
-        self.nodeDefineDone = True
-        self.node_ready = True
-
-    
-    
-
-
-    def start(self):
-        logging.debug('Executing udiNetatmoValve start')
-        self.updateISYdrivers()        
-
-
-   
-        
-    def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
-
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Valve module data:')
+    def button_press(self, cmd="DON"):
+        logging.info(f"Remote {self.name} button pressed ({cmd})")
         if self.node is not None:
-            if self.myNetatmo.get_valve_online(self.home_id, self.module_id):
-                self.NET_setDriver('ST',1)
-                self.NET_setDriver('GV2', round(self.myNetatmo.get_valve_bat_level(self.home_id, self.module_id)/1000, 2), 72)
-                self.NET_setDriver('GV0', self.battery2ISY(self.myNetatmo.get_valve_bat_state(self.home_id, self.module_id)))
-                self.NET+setDriver('GV1', int(-self.myNetatmo.get_valve_rf_strength(self.home_id, self.module_id)), True, True, 131)
+            self.reportCmd(cmd, 2)
 
-                
-
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self._home['id'])
-        self.update_ISY_data()
+    commands = {
+        "UPDATE": _HomeCtrlDeviceBase.update,
+    }
 
 
-    commands = {        
-                'UPDATE': update,
-              }
-
-
-class udiNetatmoThermostat(udi_interface.Node):
-    from udiNetatmoLib import bool2ISY, t_mode2ISY, update_ISY_data, node_queue, wait_for_node_done, battery2ISY, con_state2ISY
-
-    def __init__(self, polyglot, primary, address, name, myNetatmo, home,  module_id):
+class udiNetatmoGateway(_HomeCtrlDeviceBase):
+    def __init__(self, polyglot, primary, address, name, myNetatmo, home, module_id):
         super().__init__(polyglot, primary, address, name)
-        self.poly = polyglot
-        self.myNetatmo= myNetatmo
-        self.module_id = module_id
-        self.home_id = home['id']
-        self._home = home
-        self.primary = primary
-        self.address = address
-        self.name = name        
-        self.n_queue = []
-        self.id = 'valve'
-        self.drivers = [
+        logging.debug(
+            "__init__ udiNetatmoGateway {} {} {} {}".format(
+                primary, address, name, module_id
+            )
+        )
+        drivers = [
+            {"driver": "ST", "value": 99, "uom": 25, "name": "Gateway State"},
+            {"driver": "GV10", "value": 0, "uom": 131, "name": "Wi-Fi Strength"},
+            {"driver": "GV3", "value": 0, "uom": 151, "name": "Last Update Time"},
+        ]
+        self._init_node_lifecycle(
+            polyglot, primary, address, name, myNetatmo, home, module_id, "GATEWAY", drivers
+        )
 
-            {'driver' : 'GV0', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV2', 'value': 99,  'uom':25}, 
-            {'driver' : 'GV1', 'value': 99,  'uom':25},       
-            {'driver' : 'ST', 'value': 99,  'uom':25}, 
-            ]
-
-        self.node_ready = False
-        self.poly.subscribe(self.poly.START, self.start, address)
-        #self.poly.subscribe(self.poly.STOP, self.stop)
-        self.poly.subscribe(self.poly.ADDNODEDONE, self.node_queue)
-        self.poly.ready()
-        self.poly.addNode(self)
-        self.wait_for_node_done()
-        self.node = self.poly.getNode(address)
-        logging.info('Start {} valve Node'.format(self.name))  
-        time.sleep(1)
-        self.n_queue = []  
-        self.nodeDefineDone = True
-        self.node_ready = True
-
-    
-    
-
-
-    def start(self):
-        logging.debug('Executing udiNetatmoThermostat start')
-        self.updateISYdrivers()        
-
-
-   
-        
     def updateISYdrivers(self):
-        logging.debug('updateISYdrivers')
+        logging.debug("updateISYdrivers Gateway {}".format(self.module_id))
+        if self.node is None:
+            return
+        if self.myNetatmo.get_module_online(self.home_id, self.module_id):
+            self.node.setDriver("ST", 1)
+            valid_data = False
 
-        #data = self.myNetatmo.get_module_data(self.module)
-        logging.debug('Thermostat module data:')
-        if self.node is not None:
-            if self.myNetatmo.get_valve_online(self.home_id, self.module_id):
-                self.node.setDriver('ST',1)
-                #self.node.setDriver('GV2', round(self.myNetatmo.get_valve_bat_level(self.home_id, self.module_id)/1000, 2), True, True, 72)
-                #self.node.setDriver('GV0', self.battery2ISY(self.myNetatmo.get_valve_bat_state(self.home_id, self.module_id)))
-                self.node.setDriver('GV1', int(-self.myNetatmo.get_valve_rf_strength(self.home_id, self.module_id)), True, True, 131)
-            else:
-                self.node.setDriver('GV2', 99, True, False, 25 )
-                self.node.setDriver('GV0', 99)
-                self.node.setDriver('GV1', 99, True, False, 25 )
-                self.node.setDriver('ST', 0)
-                
+            wifi = self.myNetatmo.get_wifi_strength(self.home_id, self.module_id)
+            if wifi is not None:
+                self.node.setDriver("GV10", int(wifi), True, False, 131)
+                valid_data = True
 
-    def update(self, command = None):
-        self.myNetatmo.get_home_status(self._home['id'])
-        self.update_ISY_data()
+            if valid_data:
+                last_ts = self.myNetatmo.get_last_update_time(self.home_id)
+                if last_ts is not None:
+                    self.node.setDriver("GV3", int(last_ts), True, False, 151)
+        else:
+            self.node.setDriver("ST", 0)
+
+    def execute_scenario(self, command):
+        logging.debug("execute_scenario called {}".format(command))
+        cmd = command or {}
+        query = cmd.get("query") or {}
+        val = cmd.get("value")
+        if val is None:
+            val = query.get("SCEN.uom25", query.get("scen.uom25", query.get("SCEN", query.get(""))))
+        try:
+            indx = int(val)
+        except (ValueError, TypeError):
+            logging.error("execute_scenario invalid scenario index: {}".format(command))
+            return
+        res = self.myNetatmo.launch_scenario(self.home_id, self.module_id, indx)
+        if res and (not isinstance(res, dict) or res.get("status") != "error"):
+            self.update()
+        else:
+            logging.error("execute_scenario failed for {}".format(self.module_id))
+
+    commands = {
+        "UPDATE": _HomeCtrlDeviceBase.update,
+        "SCENARIO": execute_scenario,
+    }
 
 
-    commands = {        
-                'UPDATE': update,
-              }
-    '''              
+class udiNetatmoLights(_HomeCtrlDeviceBase):
+    def __init__(self, polyglot, primary, address, name, myNetatmo, home, module_id):
+        super().__init__(polyglot, primary, address, name)
+        logging.debug(
+            "__init__ udiNetatmoLights {} {} {} {}".format(
+                primary, address, name, module_id
+            )
+        )
+        drivers = [
+            {"driver": "ST", "value": 99, "uom": 25, "name": "Light State"},
+            {"driver": "GV0", "value": 99, "uom": 25, "name": "Switch State"},
+            {"driver": "GV1", "value": 0, "uom": 51, "name": "Brightness"},
+            {"driver": "GV3", "value": 0, "uom": 151, "name": "Last Update Time"},
+        ]
+        self._init_node_lifecycle(
+            polyglot, primary, address, name, myNetatmo, home, module_id, "LIGHT", drivers
+        )
+
+    def updateEnergy(self):
+        self.myNetatmo.get_energy_kwh(self.home_id, self.module_id)
+
+    def updateISYdrivers(self):
+        logging.debug("updateISYdrivers Light {}".format(self.module_id))
+        if self.node is None:
+            return
+        if self.myNetatmo.get_module_online(self.home_id, self.module_id):
+            self.node.setDriver("ST", 1)
+            valid_data = False
+
+            on_state = self.myNetatmo.get_state(self.home_id, self.module_id)
+            if on_state is not None:
+                state_val = self.on_state2ISY(on_state)
+                if state_val != 99:
+                    self.node.setDriver("GV0", state_val)
+                    valid_data = True
+
+            brightness = self.myNetatmo.get_brightness(self.home_id, self.module_id)
+            if brightness is not None:
+                self.node.setDriver("GV1", int(brightness), True, False, 51)
+                valid_data = True
+
+            if valid_data:
+                last_ts = self.myNetatmo.get_last_update_time(self.home_id)
+                if last_ts is not None:
+                    self.node.setDriver("GV3", int(last_ts), True, False, 151)
+        else:
+            self.node.setDriver("ST", 0)
+
+    def brightness_control(self, command):
+        logging.debug("brightness_control called {}".format(command))
+        cmd = command or {}
+        query = cmd.get("query") or {}
+        val = cmd.get("value")
+        if val is None:
+            val = query.get(
+                "LBRIGHT.uom51",
+                query.get(
+                    "Lbrightness.uom51",
+                    query.get("LBRIGHT", query.get("Lbrightness", query.get(""))),
+                ),
+            )
+        try:
+            brightness = max(0, min(100, int(val)))
+        except (ValueError, TypeError):
+            logging.error("brightness_control invalid value: {}".format(command))
+            return
+        res = self.myNetatmo.set_brightness(self.home_id, self.module_id, brightness)
+        if res and (not isinstance(res, dict) or res.get("status") != "error"):
+            mods = self.myNetatmo.home_data.get(self.home_id, {}).get("modules", {})
+            if self.module_id in mods:
+                mods[self.module_id]["brightness"] = brightness
+            if self.node is not None:
+                self.node.setDriver("GV1", brightness, True, False, 51)
+        else:
+            logging.error("brightness_control failed for {}".format(self.module_id))
+
+    def _apply_light_state(self, on_off: int):
+        res = self.myNetatmo.set_state(self.home_id, self.module_id, on_off == 1)
+        if res and (not isinstance(res, dict) or res.get("status") != "error"):
+            prev_state = self.myNetatmo.get_state(self.home_id, self.module_id)
+            mods = self.myNetatmo.home_data.get(self.home_id, {}).get("modules", {})
+            if self.module_id in mods:
+                mods[self.module_id]["on"] = on_off == 1
+            if self.node is not None:
+                self.node.setDriver("GV0", on_off)
+            if prev_state is None or bool(prev_state) != (on_off == 1):
+                self.reportCmd("DON" if on_off == 1 else "DOF", 2)
+        else:
+            logging.error("light_control failed for {}".format(self.module_id))
+
+    def light_control(self, command):
+        logging.debug("light_control called {}".format(command))
+        cmd = command or {}
+        query = cmd.get("query") or {}
+        val = cmd.get("value")
+        if val is None:
+            val = query.get(
+                "LSTATE.uom25",
+                query.get(
+                    "Lstate.uom25",
+                    query.get("LSTATE", query.get("Lstate", query.get(""))),
+                ),
+            )
+        try:
+            on_off = int(val)
+        except (ValueError, TypeError):
+            logging.error("light_control invalid value: {}".format(command))
+            return
+        self._apply_light_state(1 if on_off == 1 else 0)
+
+    def cmd_on(self, command=None):
+        self._apply_light_state(1)
+
+    def cmd_off(self, command=None):
+        self._apply_light_state(0)
+
+    commands = {
+        "UPDATE": _HomeCtrlDeviceBase.update,
+        "BRIGHTCTRL": brightness_control,
+        "LIGHTCTRL": light_control,
+        "DON": cmd_on,
+        "DOF": cmd_off,
+    }

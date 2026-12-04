@@ -1,108 +1,103 @@
 # controller
-ND-controller-NAME = Netatmo Energy System
-ND-controller-ICON = EnergyMonitor
-ST-ctl-ST-NAME = NodeServer State
-CMD-ctl-UPDATE-NAME = Force Update 
+ND-CONTROLLER-NAME = Netatmo Home Control
+ND-CONTROLLER-ICON = GenericCtl
+ST-CTL-ST-NAME = NodeServer State
+ST-CTL-GV28-NAME = Last Update
+ST-CTL-GV29-NAME = Connection Status
+ST-CTL-GV30-NAME = Webhook Test
+CMD-CTL-UPDATE-NAME = Force Update
+CMD-CTL-TESTCON-NAME = Test Connection
 
-ND-ctrlroom-NAME = Room
-ND-ctrlroom-ICON = GenericCtl
-ND-room-NAME = Room
-ND-room-ICON = Thermostat
-ST-nroom-ST-NAME = Room State
-ST-nroom-CLITEMP-NAME = Temperature
-ST-nroom-CLISPH-NAME = Set Point
-ST-nroom-CLIMD-NAME = Mode
-ST-nroom-GV0-NAME = Energy Request
-ST-nroom-GV1-NAME = Windown Open
-ST-nroom-GV2-NAME = Predictive
-ST-nroom-GV3-NAME = Time Since Update
-ST-nroom-GV10-NAME = Wi-Fi strength
-CMD-nroom-UPDATE-NAME = Force Update 
-CMD-nroom-SETPOINT-NAME = Set Setpoint
-CMD-nroom-OPMODE-NAME = Set Mode 
-CMDP-stemp-NAME = Setpoint temp
-CMDP-spmode-NAME = Setpoint mode
-CMDP-active_t-NAME = Active time
-CMDP-opmode-NAME = Operation mode
+# room
+ND-CTRLROOM-NAME = Room
+ND-CTRLROOM-ICON = GenericCtl
+ST-NROOM-ST-NAME = Room State
+ST-NROOM-GV3-NAME = Last Update Time
+CMD-NROOM-UPDATE-NAME = Force Update
 
-ND-gateway-NAME = Gateway
-ND-gateway-ICON = GenericCtl
-ST-ngateway-ST-NAME = State
-ST-ngateway-GV10-NAME = Wi-Fi strength
-CMD-ngateway-UPDATE-NAME = Force Update 
-CMD-ngateway-SCENARIO-NAME = Execute Scenario
+# gateway
+ND-GATEWAY-NAME = Gateway
+ND-GATEWAY-ICON = GenericCtl
+ST-NGATEWAY-ST-NAME = Gateway State
+ST-NGATEWAY-GV10-NAME = Wi-Fi Strength
+ST-NGATEWAY-GV3-NAME = Last Update Time
+CMD-NGATEWAY-UPDATE-NAME = Force Update
+CMD-NGATEWAY-SCENARIO-NAME = Execute Scenario
+CMDP-SCEN-NAME = Scenario
 
-ND-valve-NAME = Valve
-ND-valve-ICON = Thermostat
-ST-nvalve-ST-NAME = State
-ST-nvalve-GV0-NAME = Battery Level 
-ST-nvalve-GV1-NAME = RF Strength 
-ST-nvalve-GV2-NAME = Battery Reading
-CMD-nvalve-UPDATE-NAME = Force Update 
+# power outlet
+ND-POWER-NAME = Outlet
+ND-POWER-ICON = Switch
+ST-NPOWER-ST-NAME = Outlet State
+ST-NPOWER-GV0-NAME = Power State
+ST-NPOWER-GV1-NAME = Instant Power
+ST-NPOWER-GV2-NAME = 30min Energy
+ST-NPOWER-GV3-NAME = Last Update Time
+CMD-NPOWER-UPDATE-NAME = Force Update
+CMD-NPOWER-OUTLETCTRL-NAME = Set State
+CMD-NPOWER-DON-NAME = Turn On
+CMD-NPOWER-DOF-NAME = Turn Off
+CMDP-OSTATE-NAME = State
 
-ND-power-NAME = Outlet
-ND-power-ICON = Switch
-ST-npower-ST-NAME = Connected
-ST-npower-GV0-NAME = State 
-ST-npower-GV1-NAME = Inst Power 
-ST-npower-GV2-NAME = 30min Avg Power
-CMD-npower-UPDATE-NAME = Force Update 
-CMD-npower-OUTLETCTRL-NAME = Set State
-CMD-npower-UPDATE-NAME = Force Update 
+# light switch
+ND-LIGHT-NAME = Light Switch
+ND-LIGHT-ICON = Switch
+ST-NLIGHT-ST-NAME = Light State
+ST-NLIGHT-GV0-NAME = Switch State
+ST-NLIGHT-GV1-NAME = Brightness
+ST-NLIGHT-GV3-NAME = Last Update Time
+CMD-NLIGHT-UPDATE-NAME = Force Update
+CMD-NLIGHT-LIGHTCTRL-NAME = Set State
+CMD-NLIGHT-BRIGHTCTRL-NAME = Set Brightness
+CMD-NLIGHT-DON-NAME = Turn On
+CMD-NLIGHT-DOF-NAME = Turn Off
+CMDP-LSTATE-NAME = State
+CMDP-LBRIGHT-NAME = Brightness
 
-ND-light-NAME = Light Switch
-ND-light-ICON = Switch
-ST-nlight-ST-NAME = Connected
-ST-nlight-GV0-NAME = State 
-ST-nlight-GV1-NAME = Brightness 
+# remote
+ND-REMOTE-NAME = Remote
+ND-REMOTE-ICON = GenericCtl
+ST-NREMOTE-ST-NAME = Remote State
+ST-NREMOTE-GV0-NAME = Battery Level
+ST-NREMOTE-GV2-NAME = Battery Voltage
+ST-NREMOTE-GV3-NAME = Last Update Time
+CMD-NREMOTE-UPDATE-NAME = Force Update
 
-CMD-nlight-UPDATE-NAME = Force Update 
-CMD-nlight-LIGHTCTRL-NAME = Set State
-CMD-nlight-BRIGHTCTRL-NAME = Set Brightness
-CMD-nlight-UPDATE-NAME = Force Update 
+# enum values
+ONOFF-0 = Off
+ONOFF-1 = On
+ONOFF-99 = Unknown
 
-ND-remote-NAME = Remote
-ND-remote-ICON = GenericCtl
-ST-nremote-ST-NAME = Connected
-ST-nremote-GV0-NAME = Battery Level
-ST-nremote-GV2-NAME = Batter Voltage
-CMD-nremote-UPDATE-NAME = Force Update 
-on_off-0 = Off
-on_off-1 = On
-on_off-99 = Unknown
+CONNECT-0 = Not Connected
+CONNECT-1 = Connected
+CONNECT-99 = Unknown
 
+BATTERY-0 = Maximum
+BATTERY-1 = Full
+BATTERY-2 = High
+BATTERY-3 = Medium
+BATTERY-4 = Low
+BATTERY-5 = Very Low
+BATTERY-99 = Unknown
 
+HOMESCENARIO-0 = Home
+HOMESCENARIO-1 = Away
+HOMESCENARIO-2 = Wake Up
+HOMESCENARIO-3 = Sleep
+HOMESCENARIO-4 = Custom 1
+HOMESCENARIO-5 = Custom 2
+HOMESCENARIO-6 = Custom 3
+HOMESCENARIO-7 = Custom 4
 
-connect-0 = Not Connected
-connect-1 = Connected
-connect-99 = Unknown
+STREAMSYNC-0 = Disconnected
+STREAMSYNC-1 = Connected
+STREAMSYNC-98 = Error
+STREAMSYNC-99 = Unknown
 
-error-0 = No support
-error-99 = Unknown
-
-th_mode-0 = Manual
-th_mode-1 = Home/Schedule
-th_mode-2 = Max
-
-ctrl_mode-0 = Schedule
-ctrl_mode-1 = Away
-ctrl_mode-2 = Frost Guard
-ctrl_mode-99 = Unknown
-
-
-battery-0 = Maximum
-battery-1 = Full
-battery-2 = High
-battery-3 = Medium
-battery-4 = Low
-battery-5 = Very Low
-battery-99 = Unknown
-
-home_scenario-0 = Home
-home_scenario-1 = Away   
-home_scenario-2 = Wake Up
-home_scenario-3 = Sleep
-home_scenario-4 = Custom_1
-home_scenario-5 = Curstom_2 
-home_scenario-6 = Custom_3
-home_scenario-7 = Custom_4   
+TESTCON-0 = Idle
+TESTCON-1 = Testing...
+TESTCON-2 = Success
+TESTCON-3 = Timeout
+TESTCON-4 = Failure
+TESTCON-98 = Error
+TESTCON-99 = Unknown

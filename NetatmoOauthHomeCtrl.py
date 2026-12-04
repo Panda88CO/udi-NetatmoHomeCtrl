@@ -557,9 +557,26 @@ class NetatmoOauthHomeCtrl(NetatmoOAuthBase):
 
     def get_module_online(self, home_id, module_id):
         modules = self.home_data.get(home_id, {}).get("modules", {})
-        if module_id in modules:
-            return modules[module_id].get("reachable", False)
-        return None
+        mod = modules.get(module_id)
+        if mod is None:
+            return None
+        if "reachable" in mod and mod["reachable"] is not None:
+            return bool(mod["reachable"])
+        live_keys = (
+            "battery_state",
+            "battery_level",
+            "on",
+            "brightness",
+            "power",
+            "wifi_strength",
+            "firmware_revision",
+        )
+        if any(k in mod for k in live_keys):
+            bridge_id = mod.get("bridge")
+            if bridge_id and bridge_id in modules:
+                return bool(modules[bridge_id].get("reachable", True))
+            return True
+        return False
 
     def get_battery_state(self, home_id, module_id):
         return (

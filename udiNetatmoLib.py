@@ -6,6 +6,7 @@ except ImportError:
     import logging
     logging.basicConfig(level=logging.INFO)
 
+import copy
 from pathlib import Path
 import threading
 import time
@@ -432,13 +433,13 @@ def update_dynamic_profile(self, scenarios=None, force: bool = False) -> bool:
         updater = getattr(self.poly, "updateJsonProfile", None)
         if callable(updater):
             try:
-                updater(payload, {"waitResponse": True})
+                updater(copy.deepcopy(payload), {"waitResponse": True})
                 self._last_published_profile = payload
                 logging.info("Dynamic JSON profile updated successfully")
                 return True
             except TypeError:
                 try:
-                    updater(payload)
+                    updater(copy.deepcopy(payload))
                     self._last_published_profile = payload
                     logging.info("Dynamic JSON profile updated successfully")
                     return True
@@ -532,6 +533,7 @@ def battery2ISY(self, batlvl):
         "medium": 3,
         "low": 4,
         "very low": 5,
+        "very_low": 5,
     }
     return mapping.get(str(batlvl).lower() if batlvl is not None else "", 99)
 

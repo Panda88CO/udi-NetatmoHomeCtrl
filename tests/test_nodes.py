@@ -56,6 +56,8 @@ class TestNodesAndLifecycle(unittest.TestCase):
             self.assertEqual(self.poly.lifecycle_events, [])
 
             ctrl.configDoneHandler()
+            # Repeating update_dynamic_profile must skip even when updateJsonProfile mutated payload in place
+            ctrl.update_dynamic_profile(ctrl.discovered_scenarios)
 
         self.assertTrue(ctrl.configDone)
         self.assertEqual(len(self.poly.json_profiles), 1)
@@ -266,6 +268,27 @@ class TestNodesAndLifecycle(unittest.TestCase):
             with patch.object(ctrl.myNetatmo, "get_home_status", return_value=None):
                 ctrl.update()
             self.assertEqual(ctrl.driver_values["GV28"]["value"], prev_gv28)
+
+            # Wireless remote (NLT) omitting 'reachable' but with live battery fields and reachable bridge stays online
+            rem_node = self.poly.getNode("6266fffe618246")
+            ctrl.myNetatmo.home_data["home_ctrl_1"]["modules"]["64:62:66:ff:fe:61:82:46"] = {
+                "id": "64:62:66:ff:fe:61:82:46",
+                "type": "NLT",
+                "bridge": "00:04:74:34:aa:00",
+                "battery_state": "very_low",
+                "battery_level": 2400,
+                "firmware_revision": 42,
+            }
+            rem_node.updateISYdrivers()
+            self.assertEqual(rem_node.driver_values["ST"]["value"], 1)
+            self.assertEqual(rem_node.driver_values["GV0"]["value"], 5)  # very_low -> 5
+            self.assertEqual(rem_node.driver_values["GV2"]["value"], 2.4)
+            self.assertEqual(rem_node.driver_values["GV3"]["uom"], 151)
+
+            # Explicit reachable=False still marks remote offline
+            ctrl.myNetatmo.home_data["home_ctrl_1"]["modules"]["64:62:66:ff:fe:61:82:46"]["reachable"] = False
+            rem_node.updateISYdrivers()
+            self.assertEqual(rem_node.driver_values["ST"]["value"], 0)
             ctrl.stopHandler()
 
         # Static AST verification: ensure no setDriver call passes force=True
